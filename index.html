@@ -3,16 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>EthnoSTEM: Kadazan-Papar Dictionary</title>
+    <title>Boos Tokou | Kadazan-Papar Interactive Dictionary</title>
+    <meta name="description" content="Boos Tokou — Search, listen, and practice Kadazan-Papar vocabulary with English and Malay translations.">
     <link rel="stylesheet" href="style.css">
     <!-- PapaParse reads the Google Sheets CSV -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
 </head>
 <body>
+    <div class="linangkit-trim" aria-hidden="true"></div>
+
     <main class="app-container">
         <header class="app-header">
-            <h1>Kadazan-Papar Dictionary</h1>
-            <p class="subtitle">Search, listen, and practice your vocabulary.</p>
+            <img src="ethnoSTEM logo.jpg" alt="EthnoSTEM Logo" class="brand-logo" onerror="this.style.display='none'">
+            <br>
+            <a href="https://ethnostem.my" class="brand-badge" target="_blank" rel="noopener">
+                EthnoSTEM™ • Kadazan Papar Heritage
+            </a>
+            <h1>Boos Tokou</h1>
+            <p class="subtitle">Kadazan-Papar Interactive Dictionary — Search, listen, and practice your vocabulary.</p>
             <button id="toggleQuizBtn" class="primary-btn">Play Practice Quiz 🎮</button>
         </header>
 
@@ -32,7 +40,7 @@
             </section>
         </section>
 
-       <!-- QUIZ MODE -->
+        <!-- QUIZ MODE -->
         <section id="quizSection" class="hidden">
             <div class="quiz-card">
                 <div class="quiz-stats">
@@ -47,6 +55,13 @@
                 <div id="quizFeedback" class="quiz-feedback"></div>
             </div>
         </section>
+
+        <footer class="app-footer">
+            <p>
+                <strong>Boos Tokou</strong> (<a href="https://boostokou.ethnostem.my">boostokou.ethnostem.my</a>) • 
+                Part of <a href="https://ethnostem.my" target="_blank" rel="noopener">EthnoSTEM™</a>
+            </p>
+        </footer>
     </main>
 
     <script src="app.js"></script>
