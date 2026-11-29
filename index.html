@@ -1065,9 +1065,12 @@
 
                     <!-- Community Suggestions Queue -->
                     <div style="padding-top:0.65rem;border-top:1px solid var(--border-color);display:flex;flex-direction:column;gap:0.4rem;">
-                        <div style="display:flex;align-items:center;justify-content:space-between;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;">
                             <span style="font-size:0.74rem;font-weight:800;color:var(--brass);">Community Suggestions Log</span>
-                            <span id="adminFeedbackCount" style="font-size:0.68rem;color:var(--text-muted);">0 items</span>
+                            <div style="display:flex;align-items:center;gap:0.4rem;">
+                                <span id="adminFeedbackCount" style="font-size:0.68rem;color:var(--text-muted);">0 items</span>
+                                <button type="button" onclick="window.clearAdminFeedbackLog()" class="pill-btn" style="padding:0.2rem 0.45rem;font-size:0.64rem;color:var(--red);border-color:var(--red);">Clear</button>
+                            </div>
                         </div>
                         <div id="adminFeedbackList" style="max-height:130px;overflow-y:auto;display:flex;flex-direction:column;gap:0.4rem;font-size:0.74rem;"></div>
                     </div>
@@ -1382,7 +1385,7 @@
                 AI_Quiz_Distractor: "thank you, wrong, far away"
             },
             {
-                Root_Kadazan: "kotoluadan",
+                Root_Kadazan: "kotohuadan",
                 Variations_Kadazan: "pounsikou",
                 Clean_English: "thank you",
                 English_Context: "phrase",
@@ -1390,7 +1393,7 @@
                 Category: "Phrases & Action",
                 Audio_Link: "",
                 Malay_Translation: "terima kasih",
-                Kadazan_Sentence: "Kotoluadan doid dia, tambalut!",
+                Kadazan_Sentence: "Kotohuadan doid dia, tambalut!",
                 Sentence_Translation: "Thank you to you, friend!",
                 AI_Quiz_Distractor: "correct / true, greetings, see you tomorrow"
             },
@@ -1590,6 +1593,13 @@
         let activeBtnResetTimer = null;
         window._currentUtterance = null;
 
+        // Reinforce final single '-t' stop consonant in TTS string only (keeps on-screen spelling unchanged)
+        function formatWordForCrispTTS(rawWord) {
+            const clean = (rawWord || '').trim();
+            if (!clean) return '';
+            return clean.replace(/([^t])t$/i, '$1tt.');
+        }
+
         function resetSpeakerButtonVisuals() {
             if (activeBtnResetTimer) {
                 clearTimeout(activeBtnResetTimer);
@@ -1783,10 +1793,11 @@
                 return;
             }
 
-            const playbackSpeed = isSlow ? 0.75 : 1.0;
+            const playbackSpeed = isSlow ? 0.72 : 0.92;
+            const ttsQuery = formatWordForCrispTTS(cleanText);
             const ttsUrls = [
-                `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ms&q=${encodeURIComponent(cleanText)}`,
-                `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=ms&q=${encodeURIComponent(cleanText)}`
+                `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ms&q=${encodeURIComponent(ttsQuery)}`,
+                `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=ms&q=${encodeURIComponent(ttsQuery)}`
             ];
 
             let attempt = 0;
@@ -1842,12 +1853,12 @@
 
                 const queueUtterance = () => {
                     try {
-                        const utter = new SpeechSynthesisUtterance(exactWord);
+                        const utter = new SpeechSynthesisUtterance(formatWordForCrispTTS(exactWord));
                         utter.lang = 'ms-MY';
                         if (chosenVoice) {
                             utter.voice = chosenVoice;
                         }
-                        utter.rate = isSlow ? 0.65 : 0.98;
+                        utter.rate = isSlow ? 0.62 : 0.84;
                         utter.pitch = 1.02;
                         utter.volume = 1.0;
 
@@ -1951,14 +1962,14 @@
                         activeHtml5Audio = null;
                         playNativeMalaySpeech(rawWord, isSlow);
                     });
-                    window.showToast(`🔊 "rawWord"({isSlow ? '0.75x Slow' : '1.0x Normal'})`);
+                    window.showToast(`🔊 "${rawWord}" (${isSlow ? '0.75x Slow' : '1.0x Normal'})`);
                     return;
                 } catch (e) {}
             }
 
             // Tier 2 -> Tier 3: Native ms-MY speechSynthesis with 400ms watchdog & HTML5 Audio stream
             playNativeMalaySpeech(rawWord, isSlow);
-            window.showToast(`🔊 "rawWord"({isSlow ? '0.75x Slow' : '1.0x Normal'})`);
+            window.showToast(`🔊 "${rawWord}" (${isSlow ? '0.75x Slow' : '1.0x Normal'})`);
         };
 
         window.playWordAudio = window.speakWord;
@@ -1969,8 +1980,8 @@
                 unlockMobileAudioSync();
                 updateHeaderAudioButtonUI();
                 playTestChime();
-                playNativeMalaySpeech('kotoluadan', false);
-                window.showToast('🔊 Audio Enabled ("Kotoluadan!")');
+                playNativeMalaySpeech('kotohuadan', false);
+                window.showToast('🔊 Audio Enabled ("Kotohuadan!")');
                 return;
             }
             appState.soundEnabled = !appState.soundEnabled;
@@ -1978,8 +1989,8 @@
             if (appState.soundEnabled) {
                 unlockMobileAudioSync();
                 playTestChime();
-                playNativeMalaySpeech('kotoluadan', false);
-                window.showToast('🔊 Sound ON — "Kotoluadan!"');
+                playNativeMalaySpeech('kotohuadan', false);
+                window.showToast('🔊 Sound ON — "Kotohuadan!"');
             } else {
                 resetSpeakerButtonVisuals();
                 if (speechWatchdogTimer) {
@@ -2285,14 +2296,14 @@
                 return {
                     isMatch: true,
                     badgeText: '✅ Otopot! Pronunciation Match!',
-                    detailText: `Heard "transcriptText"—matches"{targetWordObj.Root_Kadazan}".`
+                    detailText: `Heard "${transcriptText}" — matches "${targetWordObj.Root_Kadazan}".`
                 };
             }
 
             return {
                 isMatch: false,
                 badgeText: '🔄 Kada kagangau — Try Again!',
-                detailText: `Heard "transcriptText"•Target:"{targetWordObj.Root_Kadazan}". Listen at 0.75x Slow or tap "Hear Your Mic".`
+                detailText: `Heard "${transcriptText}" • Target: "${targetWordObj.Root_Kadazan}". Listen at 0.75x Slow or tap "Hear Your Mic".`
             };
         }
 
@@ -2486,9 +2497,9 @@
                         ` : ''}
                     </div>
 
-                    <div style="padding:0.5rem 0.65rem;border-radius:0.7rem;border:1px solid boxBorder;background:{boxBg};color:${boxColor};font-size:0.7rem;line-height:1.4;">
+                    <div style="padding:0.5rem 0.65rem;border-radius:0.7rem;border:1px solid ${boxBorder};background:${boxBg};color:${boxColor};font-size:0.7rem;line-height:1.4;">
                         ${result
-                            ? `<div style="font-weight:800;">result.badgeText</div><divstyle="margin-top:0.15rem;">{result.detailText}</div>`
+                            ? `<div style="font-weight:800;">${result.badgeText}</div><div style="margin-top:0.15rem;">${result.detailText}</div>`
                             : `<span>Tap <strong>Tap Mic &amp; Speak</strong> to pronounce <em>"${rootWord}"</em> aloud, check match, and compare via <strong>Hear Your Mic</strong>.</span>`
                         }
                     </div>
@@ -2728,14 +2739,14 @@
             const total = appState.fcTotalInDeck;
             const pct = total > 0 ? Math.round((mastered / total) * 100) : 0;
 
-            document.getElementById('fcMasteryLabel').textContent = `${mastered} / totalMastered({pct}%)`;
+            document.getElementById('fcMasteryLabel').textContent = `${mastered} / ${total} Mastered (${pct}%)`;
             document.getElementById('fcMasteryFill').style.width = `${pct}%`;
 
             if (appState.fcQueue.length === 0) {
                 document.getElementById('fcCardContainer').classList.add('hidden');
                 document.getElementById('fcDeckCompleteView').classList.remove('hidden');
                 document.getElementById('fcCompleteMsg').textContent =
-                    `You mastered all totalcardsin"{appState.fcSelectedDeck}"!`;
+                    `You mastered all ${total} cards in "${appState.fcSelectedDeck}"!`;
                 burstConfetti(70);
                 playVictoryFanfare();
                 return;
@@ -3050,7 +3061,7 @@
             else redTag.classList.add('hidden');
 
             document.getElementById('arenaXpPill').textContent =
-                `appState.arenaScoreXP{appState.arenaBoostActive ? ' (2x!)' : ''}`;
+                `${appState.arenaScore} XP${appState.arenaBoostActive ? ' (2x!)' : ''}`;
 
             const streakEl = document.getElementById('arenaStreakPill');
             const s = appState.arenaStreak;
@@ -3364,7 +3375,7 @@
             const { xp, streak, accuracy, rank } = getActiveAchievementStats();
             const base =
                 `🏮 Abaal zou noh do moboos Kadazan Papar!\n` +
-                `I unlocked ${rank.icon} rank.title({xp} XP | ${streak}x Streak | ${accuracy}% Accuracy) on Boos Tokou: Our Language!\n\n` +
+                `I unlocked ${rank.icon} ${rank.title} (${xp} XP | ${streak}x Streak | ${accuracy}% Accuracy) on Boos Tokou: Our Language!\n\n` +
                 `Think you know Kadazan Papar? Test your streak & flip 3D flashcards:`;
             return includeUrl
                 ? `${base}\n👉 ${SITE_URL}\n\n#BoosTokou #KadazanPapar #Sabah #EthnoSTEM`
@@ -3851,7 +3862,7 @@
                             .trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
                         appState.fbAudioBlobUrl = URL.createObjectURL(blob);
                         appState.fbAudioMimeType = mime;
-                        appState.fbAudioFilename = `wordSlug-{Date.now()}.webm`;
+                        appState.fbAudioFilename = `${wordSlug}-${Date.now()}.webm`;
                         if (blob.size <= 250 * 1024) {
                             appState.fbAudioBase64 = await blobToBase64(blob);
                         } else {
@@ -3955,8 +3966,16 @@
 
             if (appState.adminWebhookUrl && appState.adminWebhookUrl.trim()) {
                 const webhookPayload = {
-                    ...localEntry,
+                    type: localEntry.type,
+                    word: localEntry.word,
+                    meaning: localEntry.meaning,
+                    note: localEntry.note,
+                    contributor: localEntry.contributor,
+                    hasAudio: localEntry.hasAudio,
+                    audioFilename: localEntry.audioFilename,
+                    audioName: localEntry.audioFilename,
                     audioMimeType: appState.fbAudioMimeType || '',
+                    audioMime: appState.fbAudioMimeType || '',
                     audioBase64: appState.fbAudioBase64 || ''
                 };
                 try {
@@ -3973,8 +3992,8 @@
             window.closeFeedbackModal();
             playCorrectChime(2);
             window.showToast(appState.adminWebhookUrl
-                ? `Kotoluadan! "word"{hasAudio ? ' + voice note' : ''} sent to Suggestions sheet ✓`
-                : `Kotoluadan! "${word}" saved for Papar Admin review ✓`);
+                ? `Kotohuadan! "${word}"${hasAudio ? ' + voice note' : ''} sent to Suggestions sheet ✓`
+                : `Kotohuadan! "${word}" saved for Papar Admin review ✓`);
         };
 
         // =========================================================================
@@ -3985,19 +4004,22 @@
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Suggestions') || ss.insertSheet('Suggestions');
   if (sheet.getLastRow() === 0) {
-    sheet.appendRow(['Timestamp', 'Type', 'Kadazan Word', 'Meaning / Fix', 'Pronunciation / Note', 'Contributor', 'Audio File Link', 'Status']);
+    sheet.appendRow(['Timestamp', 'Type', 'Kadazan Word', 'Meaning / Fix', 'Pronunciation / Note', 'Contributor', 'Audio Link', 'Status']);
   }
-  var data = JSON.parse(e.postData.contents);
-  var audioLink = data.hasAudio ? ('Attached: ' + (data.audioFilename || 'voice-note')) : '';
+  var data = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  var audioLink = data.hasAudio ? ('Attached: ' + (data.audioName || data.audioFilename || 'voice-note')) : '';
   if (data.audioBase64) {
+    var folderName = 'Boos Tokou Voice Notes';
+    var folders = DriveApp.getFoldersByName(folderName);
+    var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
     var bytes = Utilities.base64Decode(data.audioBase64);
-    var blob = Utilities.newBlob(bytes, data.audioMimeType || 'audio/webm', data.audioFilename || ('boostokou-' + Date.now() + '.webm'));
-    var file = DriveApp.createFile(blob);
+    var blob = Utilities.newBlob(bytes, data.audioMime || data.audioMimeType || 'audio/webm', data.audioName || data.audioFilename || ('boostokou-' + Date.now() + '.webm'));
+    var file = folder.createFile(blob);
     audioLink = file.getUrl();
   }
   sheet.appendRow([
     new Date(),
-    data.type || 'New Kadazan Word',
+    data.type || 'Pronunciation / Fix',
     data.word || '',
     data.meaning || '',
     data.note || '',
@@ -4076,7 +4098,14 @@
             appState.adminPin = nextPin;
             safeStorageSet('bt_admin_pin_v3', nextPin);
             document.getElementById('newAdminPinInput').value = '';
-            window.showToast('Admin PIN updated ✓');
+            window.showToast('✓ Admin PIN updated');
+        };
+
+        window.clearAdminFeedbackLog = function() {
+            appState.communityFeedback = [];
+            safeStorageSet('bt_feedback_v3', '[]');
+            renderAdminFeedbackLog();
+            window.showToast('Local suggestions log cleared');
         };
 
         function renderAdminFeedbackLog() {
@@ -4090,7 +4119,7 @@
             }
             container.innerHTML = list.map(item => `
                 <div class="sub-box" style="padding:0.55rem 0.7rem;">
-                    <div style="font-weight:800;color:var(--brass);">${item.word} <span style="color:var(--text-muted);font-weight:400;">&bull; item.type({item.contributor || 'Anonymous'})</span></div>
+                    <div style="font-weight:800;color:var(--brass);">${item.word} <span style="color:var(--text-muted);font-weight:400;">&bull; ${item.type} (${item.contributor || 'Anonymous'})${item.hasAudio ? ' 🎙️' : ''}</span></div>
                     <div style="color:var(--text-secondary);margin-top:0.15rem;">${item.note || item.notes || ''}</div>
                 </div>
             `).join('');
@@ -4209,4 +4238,3 @@
     </script>
 </body>
 </html>
-
