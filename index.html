@@ -1966,8 +1966,7 @@ function parseCsvRows(csvText) {
 
       return rows;
     }
-
-    function mapCsvToWordObjects(csvText) {
+function mapCsvToWordObjects(csvText) {
       const rows = parseCsvRows(csvText);
       if (rows.length < 2) return [];
 
@@ -1998,7 +1997,11 @@ function parseCsvRows(csvText) {
           ? variationsRaw.split(/[,;/|]+/).map(s => s.trim()).filter(Boolean)
           : [];
 
-        const category = (idxCat >= 0 ? cols[idxCat] : "")?.trim() || "Nature & Daily Life";
+        const rawCategory = (idxCat >= 0 ? cols[idxCat] : "")?.trim() || "";
+        const category = typeof inferDistinctCategory === "function"
+          ? inferDistinctCategory(rawCategory, kadazan, english, "ENTRY")
+          : (rawCategory || "Nature & Daily Life");
+
         const malay = (idxMs >= 0 ? cols[idxMs] : "")?.trim() || "";
         const exampleKadazan = (idxSentK >= 0 ? cols[idxSentK] : "")?.trim() || "";
         const exampleEnglish = (idxSentE >= 0 ? cols[idxSentE] : "")?.trim() || "";
@@ -2037,10 +2040,10 @@ function parseCsvRows(csvText) {
         badge.textContent = `${allWords.length.toLocaleString()} words`;
       }
 
-      if (typeof renderCategories === "function") renderCategories();
-      if (typeof renderSpotlight === "function") renderSpotlight();
-      if (typeof renderDictionary === "function") renderDictionary();
-      if (typeof renderFlashcardDeck === "function") renderFlashcardDeck();
+      if (typeof renderSpotlight === "function") renderSpotlight(spotlightItem);
+      if (typeof renderCategoryPills === "function") renderCategoryPills();
+      if (typeof applyDictionaryFilters === "function") applyDictionaryFilters();
+      if (typeof renderFlashcardDecks === "function") renderFlashcardDecks();
       if (typeof renderArenaDeckOptions === "function") renderArenaDeckOptions();
     }
     async function syncGoogleSheetData(notify = false) {
