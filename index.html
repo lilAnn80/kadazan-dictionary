@@ -1928,7 +1928,121 @@
       renderFlashcardDecks();
       renderArenaDeckOptions();
     }
+function parseCsvRows(csvText) {
+      const rows = [];
+      let row = [];
+      let cell = "";
+      let inQuotes = false;
 
+      for (let i = 0; i < csvText.length; i++) {
+        const ch = csvText[i];
+        const next = csvText[i + 1];
+
+        if (ch === '"') {
+          if (inQuotes && next === '"') {
+            cell += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === "," && !inQuotes) {
+          row.push(cell);
+          cell = "";
+        } else if ((ch === "\n" || ch === "\r") && !inQuotes) {
+          if (ch === "\r" && next === "\n") i++;
+          row.push(cell);
+          if (row.some(v => v.trim() !== "")) rows.push(row);
+          row = [];
+          cell = "";
+        } else {
+          cell += ch;
+        }
+      }
+
+      if (cell.length > 0 || row.length > 0) {
+        row.push(cell);
+        if (row.some(v => v.trim() !== "")) rows.push(row);
+      }
+
+      return rows;
+    }
+
+    function mapCsvToWordObjects(csvText) {
+      const rows = parseCsvRows(csvText);
+      if (rows.length < 2) return [];
+
+      const headers = rows[0].map(h => h.trim());
+      const colIdx = name => headers.findIndex(h => h.toLowerCase() === name.toLowerCase());
+
+      const idxRoot = colIdx("Root_Kadazan");
+      const idxVar = colIdx("Variations_Kadazan");
+      const idxEn = colIdx("Clean_English");
+      const idxCtx = colIdx("English_Context");
+      const idxNotes = colIdx("Teacher_Notes");
+      const idxCat = colIdx("Category");
+      const idxAudio = colIdx("Audio_Link");
+      const idxMs = colIdx("Malay_Translation");
+      const idxSentK = colIdx("Kadazan_Sentence");
+      const idxSentE = colIdx("Sentence_Translation");
+
+      const mapped = [];
+
+      for (let r = 1; r < rows.length; r++) {
+        const cols = rows[r];
+        const kadazan = (idxRoot >= 0 ? cols[idxRoot] : "")?.trim() || "";
+        const english = (idxEn >= 0 ? cols[idxEn] : "")?.trim() || "";
+        if (!kadazan && !english) continue;
+
+        const variationsRaw = (idxVar >= 0 ? cols[idxVar] : "")?.trim() || "";
+        const roots = variationsRaw
+          ? variationsRaw.split(/[,;/|]+/).map(s => s.trim()).filter(Boolean)
+          : [];
+
+        const category = (idxCat >= 0 ? cols[idxCat] : "")?.trim() || "Nature & Daily Life";
+        const malay = (idxMs >= 0 ? cols[idxMs] : "")?.trim() || "";
+        const exampleKadazan = (idxSentK >= 0 ? cols[idxSentK] : "")?.trim() || "";
+        const exampleEnglish = (idxSentE >= 0 ? cols[idxSentE] : "")?.trim() || "";
+        const culture = (idxCtx >= 0 ? cols[idxCtx] : idxNotes >= 0 ? cols[idxNotes] : "")?.trim() || "";
+        const audioUrl = (idxAudio >= 0 ? cols[idxAudio] : "")?.trim() || "";
+
+        mapped.push({
+          id: `sheet-${r}`,
+          kadazan: kadazan || english,
+          pos: "ENTRY",
+          english: english || kadazan,
+          malay,
+          category,
+          roots,
+          exampleKadazan,
+          exampleEnglish,
+          culture,
+          ttsPhonetic: kadazan || english,
+          audioUrl
+        });
+      }
+
+      return mapped;
+    }
+
+    function applyMergedWordList(sheetWords) {
+      const incoming = Array.isArray(sheetWords) && sheetWords.length > 0 ? sheetWords : CORE_WORDS;
+      allWords = incoming;
+      filteredWords = [...allWords];
+      spotlightItem = allWords[0] || CORE_WORDS[0];
+      fcCurrentList = [...allWords];
+      displayCount = PAGE_STEP;
+
+      const badge = document.getElementById("wordCountBadge");
+      if (badge) {
+        badge.textContent = `${allWords.length.toLocaleString()} words`;
+      }
+
+      if (typeof renderCategories === "function") renderCategories();
+      if (typeof renderSpotlight === "function") renderSpotlight();
+      if (typeof renderDictionary === "function") renderDictionary();
+      if (typeof renderFlashcardDeck === "function") renderFlashcardDeck();
+      if (typeof renderArenaDeckOptions === "function") renderArenaDeckOptions();
+    }
     async function syncGoogleSheetData(notify = false) {
       const badge = document.getElementById("wordCountBadge");
       if (badge) badge.textContent = "Syncing...";
