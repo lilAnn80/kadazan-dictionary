@@ -2755,22 +2755,44 @@ function mapCsvToWordObjects(csvText) {
       return Math.max(1, groups ? groups.length : 1);
     }
 
+    function safeEscapeText(str) {
+      if (typeof escapeHtml === "function") return escapeHtml(str);
+      if (typeof esc === "function") return esc(str);
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function safeToast(msg, kind = "info") {
+      if (typeof showToast === "function") showToast(msg, kind);
+    }
+
+    function safeStopAudio() {
+      if (typeof stopAudio === "function") stopAudio();
+    }
+
     function playLastRecordedMic() {
       if (!lastRecordedAudioUrl) {
-        showToast("Tap the mic button first to record your voice.", "info");
+        safeToast("Tap the mic button first to record your voice.", "info");
         return;
       }
-      stopAudio();
+      safeStopAudio();
       const playbackEl = document.getElementById("btMicPlaybackEl");
       if (playbackEl) {
         playbackEl.src = lastRecordedAudioUrl;
         playbackEl.load();
-        playbackEl.play().catch(err => {
-          console.warn("Playback retry:", err);
-          const tempAudio = new Audio(lastRecordedAudioUrl);
-          tempAudio.play().catch(() => {
-            showToast("Tap once more to play your recorded voice.", "info");
+        playbackEl.play().catch(() => {
+          const fallbackAudio = new Audio(lastRecordedAudioUrl);
+          fallbackAudio.play().catch(() => {
+            safeToast("Tap once more to play your recorded voice.", "info");
           });
+        });
+      } else {
+        const fallbackAudio = new Audio(lastRecordedAudioUrl);
+        fallbackAudio.play().catch(() => {
+          safeToast("Tap once more to play your recorded voice.", "info");
         });
       }
     }
@@ -2799,63 +2821,68 @@ function mapCsvToWordObjects(csvText) {
       });
     }
 
-    async function runInlineMicCoach({ targetWord, micBtn, hearBtn, feedbackEl, defaultBtnHtml }) {
+    function cleanupMicResources(audioCtx, meterTimer, stream) {
+      if (activeMicTimeout) {
+        clearTimeout(activeMicTimeout);
+        activeMicTimeout = null;
+      }
+      if (meterTimer) {
+        clearInterval(meterTimer);
+      }
+      if (audioCtx) {
+        try { audioCtx.close(); } catch (_) {}
+      }
+      if (stream && typeof stream.getTracks === "function") {
+        stream.getTracks().forEach(track => track.stop());
+      }
+    }
+
+    async function runInlineMicCoach(opts) {
+      const { targetWord, micBtn, hearBtn, feedbackEl, defaultBtnHtml } = opts || {};
+      const restoreButton = () => {
+        if (micBtn) {
+          micBtn.classList.remove("mic-active", "border-papar-crimson", "bg-rose-100", "dark:bg-rose-950");
+          if (defaultBtnHtml) micBtn.innerHTML = defaultBtnHtml;
+        }
+      };
+
       if (isInlineMicRecording) {
         if (activeMediaRecorder && activeMediaRecorder.state === "recording") {
           activeMediaRecorder.stop();
         }
         return;
       }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
         if (feedbackEl) {
           feedbackEl.classList.remove("hidden");
-          feedbackEl.innerHTML = `⚠️ Microphone permission requires HTTPS (such as <strong>boostokou.ethnostem.my</strong>) or localhost.`;
+          feedbackEl.innerHTML = "⚠️ Microphone access requires HTTPS (such as <strong>boostokou.ethnostem.my</strong>) or localhost.";
         }
         return;
       }
-      stopAudio();
+
+      safeStopAudio();
       isInlineMicRecording = true;
+
       if (micBtn) {
         micBtn.classList.add("mic-active", "border-papar-crimson", "bg-rose-100", "dark:bg-rose-950");
         micBtn.innerHTML = "⏹️ Listening... (Tap to Stop)";
       }
-      const wordCount = String(targetWord).trim().split(/\s+/).length;
+
+      const wordCount = String(targetWord || "").trim().split(/\s+/).filter(Boolean).length;
       const maxDurationMs = wordCount >= 3 ? 4800 : 3600;
+
       if (feedbackEl) {
         feedbackEl.classList.remove("hidden");
-        feedbackEl.innerHTML = `🎙️ Speak <strong>"${escapeHtml(targetWord)}"</strong> clearly now (up to ${(maxDurationMs / 1000).toFixed(1)}s)...`;
+        feedbackEl.innerHTML = `🎙️ Speak <strong>"${safeEscapeText(targetWord)}"</strong> clearly now (up to ${(maxDurationMs / 1000).toFixed(1)}s)...`;
       }
 
       let stream = null;
       let audioCtx = null;
+      let meterTimer = null;
       let peakRms = 0;
       let syllableBursts = 0;
       let aboveThreshold = false;
-      let meterTimer = null;
-      let transcriptText = "";
-
-      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      let rec = null;
-      if (SpeechRec) {
-        try {
-          rec = new SpeechRec();
-          rec.lang = "ms-MY";
-          rec.interimResults = true;
-          rec.maxAlternatives = 3;
-          if ("continuous" in rec) rec.continuous = true;
-          rec.onresult = ev => {
-            let best = "";
-            for (let i = 0; i < ev.results.length; i++) {
-              const alt = ev.results[i][0] && ev.results[i][0].transcript;
-              if (alt) best += (best ? " " : "") + alt.trim();
-            }
-            if (best) transcriptText = best;
-          };
-          rec.onerror = () => {};
-        } catch (_) {
-          rec = null;
-        }
-      }
 
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -2869,21 +2896,25 @@ function mapCsvToWordObjects(csvText) {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
         if (AudioContextClass) {
           audioCtx = new AudioContextClass();
+          if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+            await audioCtx.resume().catch(() => {});
+          }
           const source = audioCtx.createMediaStreamSource(stream);
           const analyser = audioCtx.createAnalyser();
           analyser.fftSize = 512;
           source.connect(analyser);
-          const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          const timeDomain = new Uint8Array(analyser.fftSize);
+
           meterTimer = setInterval(() => {
-            analyser.getByteTimeDomainData(dataArray);
-            let sumSq = 0;
-            for (let i = 0; i < dataArray.length; i++) {
-              const v = (dataArray[i] - 128) / 128;
-              sumSq += v * v;
+            analyser.getByteTimeDomainData(timeDomain);
+            let sumSquares = 0;
+            for (let i = 0; i < timeDomain.length; i++) {
+              const norm = (timeDomain[i] - 128) / 128;
+              sumSquares += norm * norm;
             }
-            const rms = Math.sqrt(sumSq / dataArray.length);
+            const rms = Math.sqrt(sumSquares / timeDomain.length);
             if (rms > peakRms) peakRms = rms;
-            if (rms > 0.038 && !aboveThreshold) {
+            if (rms > 0.036 && !aboveThreshold) {
               aboveThreshold = true;
               syllableBursts++;
             } else if (rms < 0.02) {
@@ -2898,30 +2929,20 @@ function mapCsvToWordObjects(csvText) {
           ? new MediaRecorder(stream, { mimeType })
           : new MediaRecorder(stream);
         lastRecordedMimeType = activeMediaRecorder.mimeType || mimeType || "audio/mp4";
-        activeMediaRecorder.ondataavailable = e => {
-          if (e.data && e.data.size > 0) chunks.push(e.data);
+
+        activeMediaRecorder.ondataavailable = event => {
+          if (event.data && event.data.size > 0) {
+            chunks.push(event.data);
+          }
         };
 
-        const recordStartMs = Date.now();
+        const startedAt = Date.now();
         activeMediaRecorder.onstop = () => {
           isInlineMicRecording = false;
-          if (activeMicTimeout) {
-            clearTimeout(activeMicTimeout);
-            activeMicTimeout = null;
-          }
-          if (rec) {
-            try { rec.stop(); } catch (_) {}
-          }
-          if (meterTimer) clearInterval(meterTimer);
-          if (audioCtx) {
-            try { audioCtx.close(); } catch (_) {}
-          }
-          stream.getTracks().forEach(t => t.stop());
-          if (micBtn) {
-            micBtn.classList.remove("mic-active", "border-papar-crimson", "bg-rose-100", "dark:bg-rose-950");
-            micBtn.innerHTML = defaultBtnHtml;
-          }
-          const durationSec = Math.max(0.4, (Date.now() - recordStartMs) / 1000);
+          cleanupMicResources(audioCtx, meterTimer, stream);
+          restoreButton();
+
+          const durationSec = Math.max(0.4, (Date.now() - startedAt) / 1000);
           if (chunks.length > 0) {
             if (lastRecordedAudioUrl) {
               try { URL.revokeObjectURL(lastRecordedAudioUrl); } catch (_) {}
@@ -2935,20 +2956,17 @@ function mapCsvToWordObjects(csvText) {
             }
             if (hearBtn) hearBtn.classList.remove("hidden");
           }
+
           evaluateRecordedPronunciation({
             targetWord,
             peakRms,
             syllableBursts,
             durationSec,
-            transcriptText,
             feedbackEl
           });
         };
 
         activeMediaRecorder.start();
-        if (rec) {
-          try { rec.start(); } catch (_) {}
-        }
         activeMicTimeout = setTimeout(() => {
           if (activeMediaRecorder && activeMediaRecorder.state === "recording") {
             activeMediaRecorder.stop();
@@ -2956,30 +2974,24 @@ function mapCsvToWordObjects(csvText) {
         }, maxDurationMs);
       } catch (err) {
         isInlineMicRecording = false;
-        if (rec) {
-          try { rec.stop(); } catch (_) {}
-        }
-        if (meterTimer) clearInterval(meterTimer);
-        if (stream) stream.getTracks().forEach(t => t.stop());
-        if (micBtn) {
-          micBtn.classList.remove("mic-active", "border-papar-crimson", "bg-rose-100", "dark:bg-rose-950");
-          micBtn.innerHTML = defaultBtnHtml;
-        }
+        cleanupMicResources(audioCtx, meterTimer, stream);
+        restoreButton();
         if (feedbackEl) {
           feedbackEl.classList.remove("hidden");
-          feedbackEl.innerHTML = `⚠️ Could not access microphone (${escapeHtml(err.name || "Permission denied")}). Please allow Mic access in your browser settings and try again.`;
+          const errName = safeEscapeText(err && err.name ? err.name : "Permission denied");
+          feedbackEl.innerHTML = `⚠️ Could not access microphone (${errName}). Please allow Mic access in your browser settings and try again.`;
         }
       }
     }
 
-    function evaluateRecordedPronunciation({ targetWord, peakRms, syllableBursts, durationSec, transcriptText, feedbackEl }) {
+    function evaluateRecordedPronunciation({ targetWord, peakRms, syllableBursts, durationSec, feedbackEl }) {
       if (!feedbackEl) return;
-      if (peakRms < 0.015 && syllableBursts === 0 && !transcriptText) {
-        feedbackEl.innerHTML = `🔇 No voice detected — hold your phone closer and speak <strong>"${escapeHtml(targetWord)}"</strong> clearly.`;
+      if (peakRms < 0.015 && syllableBursts === 0) {
+        feedbackEl.innerHTML = `🔇 No voice detected — hold your phone closer and speak <strong>"${safeEscapeText(targetWord)}"</strong> clearly.`;
         return;
       }
       const expectedSyllables = estimateSyllables(targetWord);
-      const detectedSyllables = Math.max(1, syllableBursts || expectedSyllables);
+      const detectedSyllables = Math.max(1, syllableBursts);
       const syllableDiff = Math.abs(detectedSyllables - expectedSyllables);
       const cadenceScore = Math.max(70, 96 - syllableDiff * 8);
       const clarityBonus = peakRms > 0.07 ? 3 : 0;
@@ -2987,9 +2999,10 @@ function mapCsvToWordObjects(csvText) {
       const badge = finalScore >= 85
         ? `<span class="font-extrabold text-emerald-700 dark:text-emerald-400">Otopot! ${finalScore}% Cadence Match 🎉</span>`
         : `<span class="font-extrabold text-amber-700 dark:text-amber-300">Good Effort! ${finalScore}% Match 👍</span>`;
-      const heardNote = transcriptText ? ` • Heard: <em>"${escapeHtml(transcriptText)}"</em>` : "";
-      feedbackEl.innerHTML = `${badge} (${detectedSyllables}/${expectedSyllables} syllables in ${durationSec.toFixed(1)}s${heardNote}). Tap <strong>▶️ Hear Your Mic</strong> to compare with <strong>🔊 1.0× Normal</strong>!`;
-    }    // =========================================================================
+      feedbackEl.innerHTML = `${badge} (${detectedSyllables}/${expectedSyllables} syllables in ${durationSec.toFixed(1)}s). Tap <strong>▶️ Hear Your Mic</strong> to compare with <strong>🔊 1.0× Normal</strong>!`;
+    }  
+    
+    // =========================================================================
     // 10. VIEW SWITCHER
     // =========================================================================
     function switchView(viewName) {
