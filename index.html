@@ -2732,247 +2732,277 @@ function mapCsvToWordObjects(csvText) {
     }
 
     // =========================================================================
-    // 9. INLINE MIC COACH + REAL AUDIO PLAYBACK ( HEAR YOUR MIC )
+    // 9. INLINE MIC COACH + REAL AUDIO PLAYBACK ("HEAR YOUR MIC")
     // =========================================================================
-    function getSupportedMicMimeType() {
-      if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
-        return "";
+    let activeSpeechRec = null;
+    let micSessionActive = false;
+
+    function stopActiveMicSession() {
+      micSessionActive = false;
+      if (activeSpeechRec) {
+        try {
+          activeSpeechRec.onresult = null;
+          activeSpeechRec.onerror = null;
+          activeSpeechRec.onend = null;
+          activeSpeechRec.stop();
+        } catch (_) {}
+        activeSpeechRec = null;
       }
-      const types = [
-        "audio/mp4",
-        "audio/aac",
-        "audio/webm;codecs=opus",
-        "audio/webm",
-        "audio/ogg;codecs=opus"
-      ];
-      return types.find(t => MediaRecorder.isTypeSupported(t)) || "";
+      if (activeMediaRecorder && activeMediaRecorder.state !== "inactive") {
+        try { activeMediaRecorder.stop(); } catch (_) {}
+      }
     }
 
-    function countWordSyllables(word) {
-      const cleaned = String(word || "").toLowerCase().replace(/[^a-z\s]/g, " ").trim();
-      if (!cleaned) return 1;
-      const groups = cleaned.match(/[aeiou]+/g);
-      return Math.max(1, groups ? groups.length : 1);
+    async function startVoiceClipRecording(hearBtn) {
+      let localChunks = [];
+      let recordedStream = null;
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+        recordedStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+        const mimeType = getSupportedRecorderMimeType();
+        const recorder = mimeType
+          ? new MediaRecorder(recordedStream, { mimeType })
+          : new MediaRecorder(recordedStream);
+        activeMediaRecorder = recorder;
+
+        recorder.ondataavailable = e => {
+          if (e.data && e.data.size > 0) localChunks.push(e.data);
+        };
+
+        recorder.onstop = () => {
+          try { recordedStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+          if (localChunks.length > 0) {
+            const blob = new Blob(localChunks, { type: recorder.mimeType || mimeType || "audio/mp4" });
+            if (lastRecordedAudioUrl) {
+              try { URL.revokeObjectURL(lastRecordedAudioUrl); } catch (_) {}
+            }
+            lastRecordedAudioUrl = URL.createObjectURL(blob);
+            if (hearBtn) hearBtn.classList.remove("hidden");
+          }
+          if (activeMediaRecorder === recorder) {
+            activeMediaRecorder = null;
+          }
+        };
+
+        recorder.start(250);
+        return recorder;
+      } catch (_) {
+        try {
+          if (recordedStream) recordedStream.getTracks().forEach(t => t.stop());
+        } catch (_) {}
+        return null;
+      }
+    }
+
+    function stopVoiceClipRecording(recorder) {
+      const target = recorder || activeMediaRecorder;
+      if (!target) return;
+      try {
+        if (target.state === "recording") {
+          try { target.requestData(); } catch (_) {}
+          target.stop();
+        }
+      } catch (_) {}
+    }
+
+    async function runInlineMicCoach(item, micBtn, hearBtn, statusBox) {
+      if (!item || !micBtn || !statusBox) return;
+
+      // If already listening/recording, tapping again stops cleanly and analyzes/saves
+      if (micSessionActive) {
+        stopActiveMicSession();
+        micBtn.classList.remove("mic-active");
+        micBtn.textContent = "🎙️ Tap Mic & Speak";
+        return;
+      }
+
+      stopAudio();
+      stopActiveMicSession();
+      micSessionActive = true;
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+      let gotTranscript = false;
+      let fallbackTimer = null;
+
+      const resetUi = () => {
+        clearTimeout(fallbackTimer);
+        micSessionActive = false;
+        activeSpeechRec = null;
+        micBtn.classList.remove("mic-active");
+        micBtn.textContent = "🎙️ Tap Mic & Speak";
+      };
+
+      const renderAnalysis = (heardText) => {
+        const cleanHeard = String(heardText || "").trim();
+        if (!cleanHeard) {
+          statusBox.innerHTML = `No clear speech detected for <strong>"${esc(item.kadazan)}"</strong>. Tap <strong>🎙️ Tap Mic & Speak</strong> and speak slightly louder, or tap <strong>▶️ Hear Your Mic</strong>.`;
+          return;
+        }
+        const pct = Math.round(wordSimilarity(item.kadazan, cleanHeard) * 100);
+        if (pct >= 72) {
+          statusBox.innerHTML = `<span class="text-emerald-700 dark:text-emerald-400 font-bold">Otopot! (${pct}% match)</span> — Heard: <em>"${esc(cleanHeard)}"</em>. Tap <strong>▶️ Hear Your Mic</strong> to listen back.`;
+        } else {
+          statusBox.innerHTML = `<span class="text-amber-800 dark:text-amber-300 font-bold">${pct}% match</span> — Heard: <em>"${esc(cleanHeard)}"</em>. Tap <strong>0.75× Slow</strong> or <strong>▶️ Hear Your Mic</strong> to compare.`;
+        }
+      };
+
+      // On mobile, start MediaRecorder first so mic permission is clean, then run SpeechRecognition
+      // (or on desktop, start both together so live analysis feels instant)
+      let recorder = null;
+      if (isMobileDevice) {
+        recorder = await startVoiceClipRecording(hearBtn);
+        await new Promise(r => setTimeout(r, 140));
+      } else {
+        recorder = await startVoiceClipRecording(hearBtn);
+      }
+
+      if (!micSessionActive) {
+        stopVoiceClipRecording(recorder);
+        return;
+      }
+
+      if (!SpeechRec) {
+        micBtn.classList.add("mic-active");
+        micBtn.textContent = "🎙️ Recording (3.5s)...";
+        statusBox.innerHTML = `Recording <strong>"${esc(item.kadazan)}"</strong> aloud now...`;
+        fallbackTimer = setTimeout(() => {
+          stopVoiceClipRecording(recorder);
+          resetUi();
+          statusBox.innerHTML = `Recorded! Tap <strong>▶️ Hear Your Mic</strong> to compare your voice with <strong>1.0× Normal</strong> or <strong>0.75× Slow</strong>.`;
+        }, 3500);
+        return;
+      }
+
+      const langs = ["ms-MY", "id-ID", "en-US"];
+      let lIdx = 0;
+
+      const startRecAttempt = () => {
+        if (!micSessionActive) return;
+        let rec;
+        try {
+          rec = new SpeechRec();
+        } catch (_) {
+          stopVoiceClipRecording(recorder);
+          resetUi();
+          statusBox.innerHTML = `Speech check unavailable on this browser. Tap <strong>▶️ Hear Your Mic</strong> if recorded.`;
+          return;
+        }
+
+        activeSpeechRec = rec;
+        rec.lang = langs[lIdx] || "ms-MY";
+        rec.interimResults = false;
+        rec.maxAlternatives = 3;
+        if ("continuous" in rec) rec.continuous = false;
+
+        micBtn.classList.add("mic-active");
+        micBtn.textContent = "🎙️ Listening...";
+        statusBox.innerHTML = `Listening (${esc(rec.lang)})... Speak <strong>"${esc(item.kadazan)}"</strong> clearly.`;
+
+        clearTimeout(fallbackTimer);
+        fallbackTimer = setTimeout(() => {
+          if (!micSessionActive) return;
+          stopVoiceClipRecording(recorder);
+          try { rec.stop(); } catch (_) {}
+          if (!gotTranscript) {
+            resetUi();
+            renderAnalysis("");
+          }
+        }, 4200);
+
+        rec.onresult = ev => {
+          gotTranscript = true;
+          clearTimeout(fallbackTimer);
+          const transcript = (ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || "";
+          stopVoiceClipRecording(recorder);
+          try { rec.stop(); } catch (_) {}
+          resetUi();
+          renderAnalysis(transcript);
+        };
+
+        rec.onerror = ev => {
+          const errCode = (ev && ev.error) || "unknown";
+          if (errCode === "language-not-supported" && lIdx + 1 < langs.length) {
+            lIdx++;
+            startRecAttempt();
+            return;
+          }
+          // On some mobile devices, 'no-speech' or 'aborted' on first attempt can retry once
+          if ((errCode === "no-speech" || errCode === "aborted") && lIdx + 1 < langs.length && !gotTranscript) {
+            lIdx++;
+            setTimeout(() => {
+              if (micSessionActive) startRecAttempt();
+            }, 180);
+            return;
+          }
+          clearTimeout(fallbackTimer);
+          stopVoiceClipRecording(recorder);
+          resetUi();
+          if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+            statusBox.innerHTML = `Microphone access was blocked. Please allow microphone permission in your phone browser settings and try again.`;
+          } else {
+            statusBox.innerHTML = `Mic check stopped (${esc(errCode)}). Tap <strong>▶️ Hear Your Mic</strong> if recorded, or tap <strong>🎙️ Tap Mic & Speak</strong> again.`;
+          }
+        };
+
+        rec.onend = () => {
+          if (!micSessionActive) return;
+          clearTimeout(fallbackTimer);
+          stopVoiceClipRecording(recorder);
+          const wasActive = micSessionActive;
+          resetUi();
+          if (wasActive && !gotTranscript) {
+            renderAnalysis("");
+          }
+        };
+
+        try {
+          rec.start();
+        } catch (_) {
+          clearTimeout(fallbackTimer);
+          stopVoiceClipRecording(recorder);
+          resetUi();
+          statusBox.innerHTML = `Could not start mic check. Tap <strong>🎙️ Tap Mic & Speak</strong> again.`;
+        }
+      };
+
+      startRecAttempt();
     }
 
     function playLastRecordedMic() {
       if (!lastRecordedAudioUrl) {
-        if (typeof showToast === "function") showToast("Tap the mic button first to record your voice.", "info");
+        showToast("Record your voice with 'Tap Mic & Speak' first.");
         return;
       }
-      if (typeof stopAudio === "function") stopAudio();
-      const player = document.getElementById("btMicPlaybackEl");
-      if (player) {
-        player.src = lastRecordedAudioUrl;
-        player.load();
-        player.play().catch(() => {
-          const fallback = new Audio(lastRecordedAudioUrl);
-          fallback.play().catch(() => {
-            if (typeof showToast === "function") showToast("Tap once more to play your recorded voice.", "info");
-          });
-        });
-      }
+      stopAudio();
+      const a = new Audio(lastRecordedAudioUrl);
+      a.setAttribute("playsinline", "");
+      activeAudioObj = a;
+      a.play().catch(() => {});
     }
 
-    function practiceMicForCard(wordId, domKey) {
-      const item = allWords.find(w => w.id === wordId);
-      if (!item) return;
-      runInlineMicCoach({
-        item,
-        micBtn: document.getElementById(`micBtn-${domKey}`),
-        hearBtn: document.getElementById(`hearBtn-${domKey}`),
-        statusBox: document.getElementById(`feedback-${domKey}`),
-        defaultBtnHtml: "🎙️ Try Saying It"
-      });
-    }
-
-    function practiceMicForFlashcard() {
-      const item = fcCurrentList[fcIdx];
-      if (!item) return;
-      runInlineMicCoach({
-        item,
-        micBtn: document.getElementById("fcMicBtn"),
-        hearBtn: document.getElementById("fcHearMicBtn"),
-        statusBox: document.getElementById("fcMicFeedback"),
-        defaultBtnHtml: "🎙️ Tap Mic &amp; Speak"
-      });
-    }
-
-    async function runInlineMicCoach(cfg) {
-      const { item, micBtn, hearBtn, statusBox, defaultBtnHtml } = cfg || {};
-      const targetKadazan = item && item.kadazan ? item.kadazan : "word";
-
-      const resetUi = () => {
-        if (micBtn) {
-          micBtn.classList.remove("mic-active", "border-papar-crimson", "bg-rose-100", "dark:bg-rose-950");
-          if (defaultBtnHtml) micBtn.innerHTML = defaultBtnHtml;
-        }
-      };
-
-      if (isInlineMicRecording) {
-        if (activeMediaRecorder && activeMediaRecorder.state === "recording") {
-          activeMediaRecorder.stop();
-        }
-        return;
-      }
-
-      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-        if (statusBox) {
-          statusBox.classList.remove("hidden");
-          statusBox.innerHTML = `⚠️ Microphone needs HTTPS to record for <strong>${esc(targetKadazan)}</strong>.`;
-        }
-        return;
-      }
-
-      if (typeof stopAudio === "function") stopAudio();
-      isInlineMicRecording = true;
-
-      if (micBtn) {
-        micBtn.classList.add("mic-active", "border-papar-crimson", "bg-rose-100", "dark:bg-rose-950");
-        micBtn.innerHTML = "⏹️ Listening... (Tap to Stop)";
-      }
-
-      const wordCount = String(targetKadazan).trim().split(/\s+/).filter(Boolean).length;
-      const recordMs = wordCount >= 3 ? 4800 : 3500;
-
-      if (statusBox) {
-        statusBox.classList.remove("hidden");
-        statusBox.innerHTML = `🎙️ Say <strong>"${esc(targetKadazan)}"</strong> clearly now (up to ${(recordMs / 1000).toFixed(1)}s)...`;
-      }
-
-      let stream = null;
-      let ctx = null;
-      let timer = null;
-      let peakLevel = 0;
-      let bursts = 0;
-      let isSpeaking = false;
-
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        });
-
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          ctx = new AudioCtx();
-          if (ctx.state === "suspended" && typeof ctx.resume === "function") {
-            await ctx.resume().catch(() => {});
-          }
-          const src = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
-          src.connect(analyser);
-          const buf = new Uint8Array(analyser.fftSize);
-
-          timer = setInterval(() => {
-            analyser.getByteTimeDomainData(buf);
-            let sum = 0;
-            for (let i = 0; i < buf.length; i++) {
-              const v = (buf[i] - 128) / 128;
-              sum += v * v;
-            }
-            const rms = Math.sqrt(sum / buf.length);
-            if (rms > peakLevel) peakLevel = rms;
-            if (rms > 0.035 && !isSpeaking) {
-              isSpeaking = true;
-              bursts++;
-            } else if (rms < 0.018) {
-              isSpeaking = false;
-            }
-          }, 60);
-        }
-
-        const mime = getSupportedMicMimeType();
-        const chunks = [];
-        activeMediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-
-        activeMediaRecorder.ondataavailable = e => {
-          if (e.data && e.data.size > 0) chunks.push(e.data);
-        };
-
-        const startTime = Date.now();
-        activeMediaRecorder.onstop = () => {
-          isInlineMicRecording = false;
-          if (activeMicTimeout) {
-            clearTimeout(activeMicTimeout);
-            activeMicTimeout = null;
-          }
-          if (timer) clearInterval(timer);
-          if (ctx) {
-            try { ctx.close(); } catch (_) {}
-          }
-          stream.getTracks().forEach(t => t.stop());
-          resetUi();
-
-          const secs = Math.max(0.4, (Date.now() - startTime) / 1000);
-          let hasBlob = false;
-          if (chunks.length > 0) {
-            if (lastRecordedAudioUrl) {
-              try { URL.revokeObjectURL(lastRecordedAudioUrl); } catch (_) {}
-            }
-            const blob = new Blob(chunks, { type: activeMediaRecorder.mimeType || mime || "audio/mp4" });
-            lastRecordedAudioUrl = URL.createObjectURL(blob);
-            hasBlob = true;
-            const player = document.getElementById("btMicPlaybackEl");
-            if (player) {
-              player.src = lastRecordedAudioUrl;
-              player.load();
-            }
-            if (hearBtn) hearBtn.classList.remove("hidden");
-          }
-
-          renderMicResult({
-            targetKadazan,
-            peakLevel,
-            bursts,
-            secs,
-            hasBlob,
-            statusBox
-          });
-        };
-
-        activeMediaRecorder.start();
-        activeMicTimeout = setTimeout(() => {
-          if (activeMediaRecorder && activeMediaRecorder.state === "recording") {
-            activeMediaRecorder.stop();
-          }
-        }, recordMs);
-      } catch (err) {
-        isInlineMicRecording = false;
-        if (activeMicTimeout) {
-          clearTimeout(activeMicTimeout);
-          activeMicTimeout = null;
-        }
-        if (timer) clearInterval(timer);
-        if (ctx) {
-          try { ctx.close(); } catch (_) {}
-        }
-        if (stream) stream.getTracks().forEach(t => t.stop());
-        resetUi();
-        if (statusBox) {
-          statusBox.classList.remove("hidden");
-          statusBox.innerHTML = `⚠️ Mic permission blocked (${esc(err && err.name ? err.name : "Error")}). Allow microphone access in your browser and try again.`;
+    function wordSimilarity(a, b) {
+      const s1 = String(a || "").toLowerCase().replace(/[^a-z]/g, "");
+      const s2 = String(b || "").toLowerCase().replace(/[^a-z]/g, "");
+      if (!s1 || !s2) return 0;
+      if (s1 === s2) return 1;
+      const dp = Array.from({ length: s1.length + 1 }, () => Array(s2.length + 1).fill(0));
+      for (let i = 0; i <= s1.length; i++) dp[i][0] = i;
+      for (let j = 0; j <= s2.length; j++) dp[0][j] = j;
+      for (let i = 1; i <= s1.length; i++) {
+        for (let j = 1; j <= s2.length; j++) {
+          const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+          dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
         }
       }
-    }
-
-    function renderMicResult({ targetKadazan, peakLevel, bursts, secs, hasBlob, statusBox }) {
-      if (!statusBox) return;
-      if (!hasBlob && peakLevel < 0.015 && bursts === 0) {
-        statusBox.innerHTML = `No clear speech detected for <strong>${esc(targetKadazan)}</strong>. Tap <strong>🎙️ Tap Mic &amp; Speak</strong> and speak slightly louder.`;
-        return;
-      }
-      const expected = countWordSyllables(targetKadazan);
-      const heardSyllables = Math.max(1, bursts);
-      const diff = Math.abs(heardSyllables - expected);
-      const score = Math.min(99, Math.max(72, 95 - diff * 8 + (peakLevel > 0.06 ? 3 : 0)));
-      const badgeClass = score >= 85
-        ? "text-emerald-700 dark:text-emerald-400 font-bold"
-        : "text-amber-800 dark:text-amber-300 font-bold";
-      statusBox.innerHTML = `<span class="${badgeClass}">Recorded (${score}% cadence • ${heardSyllables}/${expected} syllables, ${secs.toFixed(1)}s)</span> for <strong>${esc(targetKadazan)}</strong>. Tap <strong>▶️ Hear Your Mic</strong> to compare with <strong>🔊 1.0× Normal</strong>.`;
-    }    
-    
-    // =========================================================================
+      return (Math.max(s1.length, s2.length) - dp[s1.length][s2.length]) / Math.max(s1.length, s2.length);
+    }    // =========================================================================
     // 10. VIEW SWITCHER
     // =========================================================================
     function switchView(viewName) {
