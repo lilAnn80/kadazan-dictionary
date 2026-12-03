@@ -2095,40 +2095,52 @@ function mapCsvToWordObjects(csvText) {
 
     // =========================================================================
     // 6. UNIVERSAL CROSS-DEVICE KADAZAN PAPAR + MALAY BAKU AUDIO ENGINE
-    //    - Unlocks audio on first touch/click for iOS Safari & mobile browsers
-    //    - Tier 1: Real Kadazan Papar Audio_URL from Google Sheet
-    //    - Tier 2: Global Cloud Bahasa Melayu Baku (tl=ms) with fast fallback
-    //    - Tier 3: Device Native Malay Baku / Austronesian TTS (never English)
-    //    - Tier 4: Offline Web Audio API Syllable Cadence Synth (never silent)
-    //    - Distinct 1.0x Normal vs 0.75x Slow speeds across every tier!
+   // =========================================================================
+    // 6. UNIVERSAL CROSS-DEVICE KADAZAN PAPAR + MALAY BAKU AUDIO ENGINE
     // =========================================================================
     let sharedAudioCtx = null;
-    let audioUnlocked = false;
     let playbackToken = 0;
+
+    function resumeAudioContext() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+        if (sharedAudioCtx.state === "suspended") {
+          sharedAudioCtx.resume().catch(() => {});
+        }
+        return sharedAudioCtx;
+      } catch (_) {
+        return null;
+      }
+    }
 
     function initGlobalAudioUnlock() {
       const unlock = () => {
-        if (audioUnlocked) return;
-        audioUnlocked = true;
-        try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtx) {
-            if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
-            if (sharedAudioCtx.state === "suspended") sharedAudioCtx.resume();
-          }
-        } catch (_) {}
+        resumeAudioContext();
         if ("speechSynthesis" in window) {
           try {
             window.speechSynthesis.getVoices();
-            const silentUtter = new SpeechSynthesisUtterance("");
-            silentUtter.volume = 0;
-            window.speechSynthesis.speak(silentUtter);
           } catch (_) {}
         }
       };
       ["pointerdown", "touchstart", "click"].forEach(evt => {
-        document.addEventListener(evt, unlock, { once: true, passive: true });
+        document.addEventListener(evt, unlock, { passive: true });
       });
+    }
+
+    function normalizeDirectAudioUrl(rawUrl) {
+      const url = String(rawUrl || "").trim();
+      if (!/^https?:\/\//i.test(url)) return "";
+      const driveFileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+      if (driveFileMatch && driveFileMatch[1]) {
+        return `https://drive.google.com/uc?export=download&id=${driveFileMatch[1]}`;
+      }
+      const driveIdMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      if (/drive\.google\.com/i.test(url) && driveIdMatch && driveIdMatch[1]) {
+        return `https://drive.google.com/uc?export=download&id=${driveIdMatch[1]}`;
+      }
+      return url;
     }
 
     function getSupportedRecorderMimeType() {
@@ -2192,25 +2204,17 @@ function mapCsvToWordObjects(csvText) {
         "ngo": "ngoh",
         "nga": "ngah"
       };
-
       const normalizeToken = (tok) => {
         const clean = tok.toLowerCase().replace(/^[^a-z']+|[^a-z']+$/gi, "");
         if (anchors[clean]) return anchors[clean];
-
         let p = tok.toLowerCase().replace(/\b(i|to)-([a-z])/gi, "$1$2").replace(/['’]/g, " ");
         if (anchors[p]) return anchors[p];
-
-        // Geminate double vowels: oo -> oho (sustained open Malay o as in orang, never uw/u)
         p = p.replace(/([aeiou])\1/gi, "$1h$1");
-        // Smooth Malay glide "-siyan"
         p = p.replace(/sian\b/g, "siyan");
-        // Pure Bahasa Melayu Baku open final "-a" -> "-ah" (never West Malaysian schwa "-e")
         p = p.replace(/([a-z])a\b/gi, "$1ah");
-        // Velar nasal numeral linkers ngo / nga -> ngoh / ngah
         p = p.replace(/\bngo\b/g, "ngoh").replace(/\bnga\b/g, "ngah");
         return p;
       };
-
       if (sheetOverride && sheetOverride.trim()) {
         return sheetOverride
           .trim()
@@ -2219,7 +2223,6 @@ function mapCsvToWordObjects(csvText) {
           .join(" ");
       }
       if (!word) return "";
-
       return word
         .split(/\s+/)
         .map(normalizeToken)
@@ -2232,6 +2235,7 @@ function mapCsvToWordObjects(csvText) {
         try {
           activeAudioObj.onended = null;
           activeAudioObj.onerror = null;
+          activeAudioObj.onplaying = null;
           activeAudioObj.pause();
           activeAudioObj.currentTime = 0;
         } catch (_) {}
@@ -2248,32 +2252,45 @@ function mapCsvToWordObjects(csvText) {
         return;
       }
       if (!item) return;
+      resumeAudioContext();
       const isSlow = speedMode === "slow";
       const token = ++playbackToken;
+      const directUrl = normalizeDirectAudioUrl(item.audioUrl);
 
-      // Tier 1: Direct Kadazan Papar Audio_URL from Google Sheet
-      if (item.audioUrl && /^https?:\/\//i.test(item.audioUrl)) {
+      if (directUrl) {
         stopAudio();
-        const a = new Audio(item.audioUrl);
+        const a = new Audio(directUrl);
         a.setAttribute("playsinline", "");
         a.preload = "auto";
         a.preservesPitch = true;
-        a.playbackRate = isSlow ? 0.68 : 1.0;
+        a.webkitPreservesPitch = true;
+        a.playbackRate = isSlow ? 0.75 : 1.0;
         activeAudioObj = a;
+        let fallbackTriggered = false;
+        const triggerFallback = () => {
+          if (fallbackTriggered || token !== playbackToken) return;
+          fallbackTriggered = true;
+          speakMalayBakuUniversal(buildKadazanPaparPhonetic(item.kadazan, item.ttsPhonetic, isSlow), isSlow, token);
+        };
+        const loadGuard = setTimeout(triggerFallback, 2500);
+        a.onplaying = () => clearTimeout(loadGuard);
+        a.onerror = () => {
+          clearTimeout(loadGuard);
+          triggerFallback();
+        };
         a.play().catch(() => {
-          if (token === playbackToken) {
-            speakMalayBakuUniversal(buildKadazanPaparPhonetic(item.kadazan, item.ttsPhonetic, isSlow), isSlow, token);
-          }
+          clearTimeout(loadGuard);
+          triggerFallback();
         });
         return;
       }
 
-      // Tier 2 -> Tier 3 -> Tier 4: Global Cloud Malay Baku -> Device Malay Baku -> Offline Syllable Synth
       const spoken = buildKadazanPaparPhonetic(item.kadazan, item.ttsPhonetic, isSlow);
       speakMalayBakuUniversal(spoken, isSlow, token);
     }
 
     function speakMalayBaku(spokenText, isSlow = false) {
+      resumeAudioContext();
       speakMalayBakuUniversal(spokenText, isSlow, playbackToken);
     }
 
@@ -2281,37 +2298,34 @@ function mapCsvToWordObjects(csvText) {
       if (!spokenText) return;
       stopAudio();
       const currentToken = ++playbackToken;
-
       const q = encodeURIComponent(spokenText);
       const speedParam = isSlow ? "0.24" : "1.0";
       const cloudUrls = [
         `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=ms&ttsspeed=${speedParam}&q=${q}`,
         `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ms&ttsspeed=${speedParam}&q=${q}`
       ];
-
       let urlIdx = 0;
+
       const tryCloud = () => {
         if (currentToken !== playbackToken) return;
         if (urlIdx >= cloudUrls.length) {
           speakLocalMalayVoice(spokenText, isSlow, currentToken);
           return;
         }
-
         const audio = new Audio(cloudUrls[urlIdx++]);
         audio.setAttribute("playsinline", "");
         audio.preload = "auto";
         audio.preservesPitch = true;
-        audio.playbackRate = isSlow ? 0.78 : 1.0;
+        audio.webkitPreservesPitch = true;
+        audio.playbackRate = isSlow ? 0.75 : 1.0;
         activeAudioObj = audio;
-
         let settled = false;
         const guardTimer = setTimeout(() => {
           if (!settled && currentToken === playbackToken) {
             settled = true;
             tryCloud();
           }
-        }, 2400);
-
+        }, 1100);
         audio.onplaying = () => {
           settled = true;
           clearTimeout(guardTimer);
@@ -2345,7 +2359,6 @@ function mapCsvToWordObjects(csvText) {
             return voices.find(v => !/^en/i.test(v.lang) && /^(ms-MY|ms_MY|ms|id-ID|id_ID|id)$/i.test(v.lang))
               || voices.find(v => !/^en/i.test(v.lang) && /malay|melayu|bahasa|indonesia/i.test(v.name));
           };
-
           const speakWithVoice = (msVoice) => {
             if (currentToken !== playbackToken) return;
             if (!msVoice) {
@@ -2355,50 +2368,49 @@ function mapCsvToWordObjects(csvText) {
             const u = new SpeechSynthesisUtterance(spokenText);
             u.voice = msVoice;
             u.lang = msVoice.lang || "ms-MY";
-            u.rate = isSlow ? 0.56 : 0.96;
+            u.rate = isSlow ? 0.65 : 0.96;
             u.pitch = 1.0;
             u.onerror = () => playSyllableCadenceFallback(spokenText, isSlow);
-            window.speechSynthesis.speak(u);
+            setTimeout(() => {
+              if (currentToken === playbackToken) {
+                try { window.speechSynthesis.speak(u); } catch (_) {
+                  playSyllableCadenceFallback(spokenText, isSlow);
+                }
+              }
+            }, 30);
           };
-
           const immediateVoice = pickStrictMalayVoice();
           if (immediateVoice) {
-            setTimeout(() => speakWithVoice(immediateVoice), 35);
+            speakWithVoice(immediateVoice);
             return;
           }
-
-          setTimeout(() => speakWithVoice(pickStrictMalayVoice()), 140);
+          setTimeout(() => speakWithVoice(pickStrictMalayVoice()), 120);
           return;
         } catch (_) {}
       }
-
       playSyllableCadenceFallback(spokenText, isSlow);
     }
 
     function playSyllableCadenceFallback(spokenText, isSlow) {
       try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
-        if (sharedAudioCtx.state === "suspended") sharedAudioCtx.resume();
-
+        const ctx = resumeAudioContext();
+        if (!ctx) return;
         const syllables = spokenText.match(/[aeiou]+/gi) || ["a"];
-        const stepSec = isSlow ? 0.34 : 0.19;
-        const now = sharedAudioCtx.currentTime;
+        const stepSec = isSlow ? 0.32 : 0.19;
+        const now = ctx.currentTime + 0.02;
         const vowelFreqs = { a: 330, e: 370, i: 440, o: 294, u: 262 };
-
         syllables.slice(0, 8).forEach((syl, idx) => {
           const ch = syl[0].toLowerCase();
           const freq = vowelFreqs[ch] || 330;
-          const osc = sharedAudioCtx.createOscillator();
-          const gain = sharedAudioCtx.createGain();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
           osc.type = "triangle";
           osc.frequency.setValueAtTime(freq, now + idx * stepSec);
           gain.gain.setValueAtTime(0.001, now + idx * stepSec);
           gain.gain.exponentialRampToValueAtTime(0.11, now + idx * stepSec + 0.03);
           gain.gain.exponentialRampToValueAtTime(0.001, now + idx * stepSec + stepSec * 0.85);
           osc.connect(gain);
-          gain.connect(sharedAudioCtx.destination);
+          gain.connect(ctx.destination);
           osc.start(now + idx * stepSec);
           osc.stop(now + idx * stepSec + stepSec * 0.9);
         });
@@ -2408,7 +2420,6 @@ function mapCsvToWordObjects(csvText) {
     if ("speechSynthesis" in window) {
       window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
     }
-
     // =========================================================================
     // 7. SPOTLIGHT CARD
     // =========================================================================
