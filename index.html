@@ -2933,15 +2933,15 @@ function mapCsvToWordObjects(csvText) {
             startRecAttempt();
             return;
           }
-          // On some mobile devices, 'no-speech' or 'aborted' on first attempt can retry once
-          if ((errCode === "no-speech" || errCode === "aborted") && lIdx + 1 < langs.length && !gotTranscript) {
-            lIdx++;
-            setTimeout(() => {
-              if (micSessionActive) startRecAttempt();
-            }, 180);
-            return;
-          }
-          if (errCode === "aborted") {
+          // Only retry 'no-speech' on non-mobile devices; do not loop on 'aborted'
+const allowRetry = errCode === "no-speech" && !(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1);
+if (allowRetry && lIdx + 1 < langs.length) {
+  lIdx++;
+  setTimeout(() => {
+    if (micSessionActive) startRecAttempt();
+  }, 180);
+  return;
+}          if (errCode === "aborted") {
   statusBox.innerHTML = `Recording voice clip... Tap <strong>▶ Hear Your Mic</strong> when you finish speaking.`;
 } else {
   clearTimeout(fallbackTimer);
