@@ -2868,16 +2868,17 @@ function mapCsvToWordObjects(csvText) {
         return;
       }
 
-      if (!SpeechRec) {
-        micBtn.classList.add("mic-active");
-        micBtn.textContent = "🎙️ Recording (3.5s)...";
-        statusBox.innerHTML = `Recording <strong>"${esc(item.kadazan)}"</strong> aloud now...`;
-        fallbackTimer = setTimeout(() => {
-          stopVoiceClipRecording(recorder);
-          resetUi();
-          statusBox.innerHTML = `Recorded! Tap <strong>▶️ Hear Your Mic</strong> to compare your voice with <strong>1.0× Normal</strong> or <strong>0.75× Slow</strong>.`;
-        }, 3500);
-        return;
+    if (isMobileDevice || !SpeechRec) {
+  micBtn.classList.add("mic-active");
+  micBtn.textContent = "🎤 Recording (3.5s)...";
+  statusBox.innerHTML = `Recording <strong>${esc(item.kadazan)}</strong> aloud now...`;
+  fallbackTimer = setTimeout(() => {
+    stopVoiceClipRecording(recorder);
+    resetUi();
+    statusBox.innerHTML = `Recorded! Tap <strong>▶ Hear Your Mic</strong> to compare your voice with <strong>1.0× Normal</strong> or <strong>0.75× Slow</strong>.`;
+  }, 3500);
+  return;
+}
       }
 
       const langs = ["ms-MY", "id-ID", "en-US"];
