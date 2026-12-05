@@ -2967,7 +2967,10 @@ function mapCsvToWordObjects(csvText) {
         };
 
         try {
-          rec.start();
+          const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
+if (!isMobileDevice) {
+  rec.start();
+}
         } catch (_) {
           clearTimeout(fallbackTimer);
           stopVoiceClipRecording(recorder);
