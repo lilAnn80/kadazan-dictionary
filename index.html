@@ -2941,14 +2941,18 @@ function mapCsvToWordObjects(csvText) {
             }, 180);
             return;
           }
-          clearTimeout(fallbackTimer);
-          stopVoiceClipRecording(recorder);
-          resetUi();
-          if (errCode === "not-allowed" || errCode === "service-not-allowed") {
-            statusBox.innerHTML = `Microphone access was blocked. Please allow microphone permission in your phone browser settings and try again.`;
-          } else {
-            statusBox.innerHTML = `Mic check stopped (${esc(errCode)}). Tap <strong>▶️ Hear Your Mic</strong> if recorded, or tap <strong>🎙️ Tap Mic & Speak</strong> again.`;
-          }
+          if (errCode === "aborted") {
+  statusBox.innerHTML = `Recording voice clip... Tap <strong>▶ Hear Your Mic</strong> when you finish speaking.`;
+} else {
+  clearTimeout(fallbackTimer);
+  stopVoiceClipRecording(recorder);
+  resetUi();
+  if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+    statusBox.innerHTML = `Microphone access was blocked. Please allow microphone permission in your browser settings.`;
+  } else {
+    statusBox.innerHTML = `Mic check stopped (${esc(errCode)}). Tap <strong>▶ Hear Your Mic</strong> if recorded, or try again.`;
+  }
+}
         };
 
         rec.onend = () => {
