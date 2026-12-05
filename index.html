@@ -2811,178 +2811,175 @@ function mapCsvToWordObjects(csvText) {
       } catch (_) {}
     }
 
-    async function runInlineMicCoach(item, micBtn, hearBtn, statusBox) {
-      if (!item || !micBtn || !statusBox) return;
+   async function runInlineMicCoach(item, micBtn, hearBtn, statusBox) {
+  if (!item || !micBtn || !statusBox) return;
 
-      // If already listening/recording, tapping again stops cleanly and analyzes/saves
-      if (micSessionActive) {
-        stopActiveMicSession();
-        micBtn.classList.remove("mic-active");
-        micBtn.textContent = "🎙️ Tap Mic & Speak";
-        return;
-      }
+  const isMobileDevice =
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") ||
+    navigator.maxTouchPoints > 1;
 
-      stopAudio();
-      stopActiveMicSession();
-      micSessionActive = true;
+  let recorder = null;
+  let fallbackTimer = null;
+  let gotTranscript = false;
 
-      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
-      let gotTranscript = false;
-      let fallbackTimer = null;
+  const resetUi = () => {
+    clearTimeout(fallbackTimer);
+    micSessionActive = false;
+    activeSpeechRec = null;
+    micBtn.classList.remove("mic-active");
+    micBtn.textContent = "🎤 Tap Mic & Speak";
+  };
 
-      const resetUi = () => {
-        clearTimeout(fallbackTimer);
-        micSessionActive = false;
-        activeSpeechRec = null;
-        micBtn.classList.remove("mic-active");
-        micBtn.textContent = "🎙️ Tap Mic & Speak";
-      };
-
-      const renderAnalysis = (heardText) => {
-        const cleanHeard = String(heardText || "").trim();
-        if (!cleanHeard) {
-          statusBox.innerHTML = `No clear speech detected for <strong>"${esc(item.kadazan)}"</strong>. Tap <strong>🎙️ Tap Mic & Speak</strong> and speak slightly louder, or tap <strong>▶️ Hear Your Mic</strong>.`;
-          return;
-        }
-        const pct = Math.round(wordSimilarity(item.kadazan, cleanHeard) * 100);
-        if (pct >= 72) {
-          statusBox.innerHTML = `<span class="text-emerald-700 dark:text-emerald-400 font-bold">Otopot! (${pct}% match)</span> — Heard: <em>"${esc(cleanHeard)}"</em>. Tap <strong>▶️ Hear Your Mic</strong> to listen back.`;
-        } else {
-          statusBox.innerHTML = `<span class="text-amber-800 dark:text-amber-300 font-bold">${pct}% match</span> — Heard: <em>"${esc(cleanHeard)}"</em>. Tap <strong>0.75× Slow</strong> or <strong>▶️ Hear Your Mic</strong> to compare.`;
-        }
-      };
-
-      // On mobile, start MediaRecorder first so mic permission is clean, then run SpeechRecognition
-      // (or on desktop, start both together so live analysis feels instant)
-      let recorder = null;
-      if (isMobileDevice) {
-        recorder = await startVoiceClipRecording(hearBtn);
-        await new Promise(r => setTimeout(r, 140));
-      } else {
-        recorder = await startVoiceClipRecording(hearBtn);
-      }
-
-      if (!micSessionActive) {
-        stopVoiceClipRecording(recorder);
-        return;
-      }
-
-    if (isMobileDevice || !SpeechRec) {
-  micBtn.classList.add("mic-active");
-  micBtn.textContent = "🎤 Recording (3.5s)...";
-  statusBox.innerHTML = `Recording <strong>${esc(item.kadazan)}</strong> aloud now...`;
-  fallbackTimer = setTimeout(() => {
+  // If already listening/recording, tapping again stops cleanly
+  if (micSessionActive) {
+    stopActiveMicSession();
     stopVoiceClipRecording(recorder);
     resetUi();
-    statusBox.innerHTML = `Recorded! Tap <strong>▶ Hear Your Mic</strong> to compare your voice with <strong>1.0× Normal</strong> or <strong>0.75× Slow</strong>.`;
-  }, 3500);
-  return;
-}
-      }
-
-      const langs = ["ms-MY", "id-ID", "en-US"];
-      let lIdx = 0;
-
-      const startRecAttempt = () => {
-        if (!micSessionActive) return;
-        let rec;
-        try {
-          rec = new SpeechRec();
-        } catch (_) {
-          stopVoiceClipRecording(recorder);
-          resetUi();
-          statusBox.innerHTML = `Speech check unavailable on this browser. Tap <strong>▶️ Hear Your Mic</strong> if recorded.`;
-          return;
-        }
-
-        activeSpeechRec = rec;
-        rec.lang = langs[lIdx] || "ms-MY";
-        rec.interimResults = false;
-        rec.maxAlternatives = 3;
-        if ("continuous" in rec) rec.continuous = false;
-
-        micBtn.classList.add("mic-active");
-        micBtn.textContent = "🎙️ Listening...";
-        statusBox.innerHTML = `Listening (${esc(rec.lang)})... Speak <strong>"${esc(item.kadazan)}"</strong> clearly.`;
-
-        clearTimeout(fallbackTimer);
-        fallbackTimer = setTimeout(() => {
-          if (!micSessionActive) return;
-          stopVoiceClipRecording(recorder);
-          try { rec.stop(); } catch (_) {}
-          if (!gotTranscript) {
-            resetUi();
-            renderAnalysis("");
-          }
-        }, 4200);
-
-        rec.onresult = ev => {
-          gotTranscript = true;
-          clearTimeout(fallbackTimer);
-          const transcript = (ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || "";
-          stopVoiceClipRecording(recorder);
-          try { rec.stop(); } catch (_) {}
-          resetUi();
-          renderAnalysis(transcript);
-        };
-
-        rec.onerror = ev => {
-          const errCode = (ev && ev.error) || "unknown";
-          if (errCode === "language-not-supported" && lIdx + 1 < langs.length) {
-            lIdx++;
-            startRecAttempt();
-            return;
-          }
-          // Only retry 'no-speech' on non-mobile devices; do not loop on 'aborted'
-const allowRetry = errCode === "no-speech" && !(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1);
-if (allowRetry && lIdx + 1 < langs.length) {
-  lIdx++;
-  setTimeout(() => {
-    if (micSessionActive) startRecAttempt();
-  }, 180);
-  return;
-}          if (errCode === "aborted") {
-  statusBox.innerHTML = `Recording voice clip... Tap <strong>▶ Hear Your Mic</strong> when you finish speaking.`;
-} else {
-  clearTimeout(fallbackTimer);
-  stopVoiceClipRecording(recorder);
-  resetUi();
-  if (errCode === "not-allowed" || errCode === "service-not-allowed") {
-    statusBox.innerHTML = `Microphone access was blocked. Please allow microphone permission in your browser settings.`;
-  } else {
-    statusBox.innerHTML = `Mic check stopped (${esc(errCode)}). Tap <strong>▶ Hear Your Mic</strong> if recorded, or try again.`;
+    return;
   }
-}
-        };
 
-        rec.onend = () => {
-          if (!micSessionActive) return;
-          clearTimeout(fallbackTimer);
-          stopVoiceClipRecording(recorder);
-          const wasActive = micSessionActive;
-          resetUi();
-          if (wasActive && !gotTranscript) {
-            renderAnalysis("");
-          }
-        };
+  stopAudio();
+  stopActiveMicSession();
+  micSessionActive = true;
 
-        try {
-          const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
-if (!isMobileDevice) {
-  rec.start();
-}
-        } catch (_) {
-          clearTimeout(fallbackTimer);
-          stopVoiceClipRecording(recorder);
-          resetUi();
-          statusBox.innerHTML = `Could not start mic check. Tap <strong>🎙️ Tap Mic & Speak</strong> again.`;
-        }
-      };
+  const renderAnalysis = (heardText) => {
+    const cleanHeard = String(heardText || "").trim();
+    if (!cleanHeard) {
+      statusBox.innerHTML = `No clear speech detected for <strong>${esc(item.kadazan)}</strong>. Tap <strong>🎤 Tap Mic & Speak</strong> and speak slightly louder, or try again.`;
+      return;
+    }
+    const pct = Math.round(wordSimilarity(item.kadazan, cleanHeard) * 100);
+    if (pct >= 72) {
+      statusBox.innerHTML = `<span class="text-emerald-700 dark:text-emerald-400 font-bold">Otopot! (${pct}% match)</span> - Heard: <em>"${esc(cleanHeard)}"</em>. Tap <strong>▶ Hear Your Mic</strong> to listen back.`;
+    } else {
+      statusBox.innerHTML = `<span class="text-amber-800 dark:text-amber-300 font-bold">${pct}% match</span> - Heard: <em>"${esc(cleanHeard)}"</em>. Tap <strong>0.75× Slow</strong> or <strong>▶ Hear Your Mic</strong> to compare.`;
+    }
+  };
 
-      startRecAttempt();
+  // On desktop, start voice clip recording alongside speech check.
+  // On mobile, let SpeechRecognition have the mic exclusively so it does not abort.
+  if (!isMobileDevice) {
+    recorder = await startVoiceClipRecording(hearBtn);
+  }
+
+  if (!micSessionActive) {
+    stopVoiceClipRecording(recorder);
+    resetUi();
+    return;
+  }
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    stopVoiceClipRecording(recorder);
+    resetUi();
+    statusBox.innerHTML = `Speech check unavailable on this browser. Tap <strong>▶ Hear Your Mic</strong> if recorded.`;
+    return;
+  }
+
+  const langs = ["ms-MY", "id-ID", "en-US"];
+  let lIdx = 0;
+
+  const startRecAttempt = () => {
+    if (!micSessionActive) return;
+    let rec;
+    try {
+      rec = new SpeechRec();
+    } catch (_) {
+      stopVoiceClipRecording(recorder);
+      resetUi();
+      statusBox.innerHTML = `Speech check unavailable on this browser. Tap <strong>▶ Hear Your Mic</strong> if recorded.`;
+      return;
     }
 
+    activeSpeechRec = rec;
+    rec.lang = langs[lIdx] || "ms-MY";
+    rec.interimResults = false;
+    rec.maxAlternatives = 3;
+    if ("continuous" in rec) rec.continuous = false;
+
+    micBtn.classList.add("mic-active");
+    micBtn.textContent = "🎙️ Listening...";
+    statusBox.innerHTML = `Listening (${esc(rec.lang)})... Speak <strong>"${esc(item.kadazan)}"</strong> clearly.`;
+
+    clearTimeout(fallbackTimer);
+    fallbackTimer = setTimeout(() => {
+      if (!micSessionActive) return;
+      stopVoiceClipRecording(recorder);
+      try { rec.stop(); } catch (_) {}
+      const wasActive = micSessionActive;
+      resetUi();
+      if (wasActive && !gotTranscript) {
+        renderAnalysis("");
+      }
+    }, 4200);
+
+    rec.onresult = (ev) => {
+      gotTranscript = true;
+      clearTimeout(fallbackTimer);
+      const transcript =
+        (ev.results &&
+          ev.results[0] &&
+          ev.results[0][0] &&
+          ev.results[0][0].transcript) ||
+        "";
+      stopVoiceClipRecording(recorder);
+      try { rec.stop(); } catch (_) {}
+      resetUi();
+      renderAnalysis(transcript);
+    };
+
+    rec.onerror = (ev) => {
+      const errCode = (ev && ev.error) || "unknown";
+      if (errCode === "language-not-supported" && lIdx + 1 < langs.length) {
+        lIdx++;
+        startRecAttempt();
+        return;
+      }
+
+      const allowRetry = errCode === "no-speech" && !isMobileDevice;
+      if (allowRetry && lIdx + 1 < langs.length) {
+        lIdx++;
+        setTimeout(() => {
+          if (micSessionActive) startRecAttempt();
+        }, 180);
+        return;
+      }
+
+      clearTimeout(fallbackTimer);
+      stopVoiceClipRecording(recorder);
+      resetUi();
+
+      if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+        statusBox.innerHTML = `Microphone access was blocked. Please allow microphone permission in your browser settings.`;
+      } else if (errCode === "aborted") {
+        statusBox.innerHTML = `Mic check was interrupted. Tap <strong>🎤 Tap Mic & Speak</strong> to try again.`;
+      } else {
+        statusBox.innerHTML = `Mic check stopped (${esc(errCode)}). Tap <strong>▶ Hear Your Mic</strong> if recorded, or try again.`;
+      }
+    };
+
+    rec.onend = () => {
+      if (!micSessionActive) return;
+      clearTimeout(fallbackTimer);
+      stopVoiceClipRecording(recorder);
+      const wasActive = micSessionActive;
+      resetUi();
+      if (wasActive && !gotTranscript) {
+        renderAnalysis("");
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (_) {
+      stopVoiceClipRecording(recorder);
+      resetUi();
+      statusBox.innerHTML = `Could not start mic check. Tap <strong>🎤 Tap Mic & Speak</strong> again.`;
+    }
+  };
+
+  startRecAttempt();
+}
     function playLastRecordedMic() {
       if (!lastRecordedAudioUrl) {
         showToast("Record your voice with 'Tap Mic & Speak' first.");
